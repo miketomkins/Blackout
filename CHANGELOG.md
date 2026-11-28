@@ -7,6 +7,7 @@ All notable changes to Blackout are documented here. The format follows [Keep a 
 ### Fixed
 - The menu lists only monitors Blackout can act on right now: ones that are plugged in, and ones Blackout disconnected. A remembered monitor that isn't plugged in no longer shows up as a **Connect** item that can only fail, and its shortcut is released so the key reaches other apps again. Plugging it back in brings back its menu item and shortcut without restarting Blackout. Settings still lists it as "Not connected" with **Forget**. ([#43](https://github.com/miketomkins/Blackout/issues/43))
 - Reconnect All and `--connect-all` no longer try remembered monitors that aren't plugged in. Each of those attempts could only fail, so Reconnect All ended in an error alert and waited on them, even when every monitor that could come back did. Monitors Blackout disconnected are still reconnected, and switched monitors still return to the Mac. ([#46](https://github.com/miketomkins/Blackout/issues/46))
+- Monitors no longer end up sharing a default name such as "Display 2". A newly seen monitor gets the lowest "Display N" no other monitor is named, and two connected monitors are still named Left and Right when an unplugged monitor is also remembered. Names you saved are never changed, and Settings now flags a name that another monitor already has, in orange, without blocking **Save Changes**. ([#44](https://github.com/miketomkins/Blackout/issues/44))
 
 ## [1.3.1] - 2026-11-12
 

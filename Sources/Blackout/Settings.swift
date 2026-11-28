@@ -8,6 +8,7 @@ final class SettingsViewController: NSViewController {
     var rows: [String: NSStackView] = [:]
     var inputControls: [String: InputControls] = [:]
     var systemWarnings: [String: String] = [:]
+    var nameWarnings: [String: String] = [:]
     let displayIdentifier = DisplayIdentifier()
     let feedback = NSTextField(wrappingLabelWithString: "")
     let login = NSButton(checkboxWithTitle: "Launch Blackout at login", target: nil, action: nil)
@@ -53,6 +54,7 @@ final class SettingsViewController: NSViewController {
                     name.setAccessibilityIdentifier("monitor.name.\(monitor.uuid)")
                     name.setAccessibilityLabel("\(monitor.alias) monitor name")
                     name.widthAnchor.constraint(equalToConstant: 180).isActive = true
+                    name.delegate = self
                     let shortcut = ShortcutRecorder(spec: d.store.shortcut(for: monitor.uuid))
                     shortcut.setAccessibilityIdentifier("monitor.shortcut.\(monitor.uuid)")
                     shortcut.setAccessibilityLabel("\(monitor.alias) shortcut")
@@ -171,12 +173,17 @@ final class SettingsViewController: NSViewController {
         inputControls[uuid]?.userChanged(sender)
     }
     // Flags duplicates, the reserved key and standard app shortcuts like ⌘C (blocking),
-    // plus enabled macOS shortcuts and other Command-only combinations (warning only).
+    // plus enabled macOS shortcuts, other Command-only combinations and repeated names (warning only).
     func evaluateConflicts(showSummary: Bool = true) {
         guard let d = delegate else { return }
         let rows = fields.map { (id: $0.key, name: $0.value.0.stringValue, spec: $0.value.1.spec) }
         let duplicates = ShortcutConflicts.find(rows)
         systemWarnings = [:]
+        nameWarnings = NameConflicts.find(rows.map { (id: $0.id, name: $0.name) })
+        for (id, pair) in fields {
+            pair.0.textColor = nameWarnings[id] == nil ? .controlTextColor : .systemOrange
+            pair.0.toolTip = nameWarnings[id]
+        }
         for row in rows {
             let recorder = fields[row.id]!.1
             if let message = duplicates[row.id] {
@@ -188,8 +195,9 @@ final class SettingsViewController: NSViewController {
             recorder.setConflict(system, severity: .warning)
         }
         guard showSummary else { return }
-        let messages = rows.sorted { $0.name < $1.name }.compactMap { row in
-            (duplicates[row.id] ?? systemWarnings[row.id]).map { "\(row.name): \($0)" }
+        let messages = rows.sorted { $0.name < $1.name }.flatMap { row -> [String] in
+            let found = [duplicates[row.id] ?? systemWarnings[row.id], nameWarnings[row.id]].compactMap { $0 }
+            return found.map { "\(row.name): \($0)" }
         }
         if messages.isEmpty {
             feedback.textColor = .secondaryLabelColor
@@ -249,14 +257,21 @@ final class SettingsViewController: NSViewController {
             d.updateShortcutError([])
             d.buildMenu()
             evaluateConflicts(showSummary: false)
-            if systemWarnings.isEmpty {
+            if systemWarnings.isEmpty && nameWarnings.isEmpty {
                 feedback.textColor = .systemGreen
                 feedback.stringValue = "Saved. Shortcuts are active."
             } else {
+                var lines: [String] = []
+                if !systemWarnings.isEmpty {
+                    lines.append("Saved, but these may clash with other shortcuts:")
+                    lines += systemWarnings.values.sorted()
+                }
+                if !nameWarnings.isEmpty {
+                    let shared = Set(nameWarnings.keys.compactMap { fields[$0]?.0.stringValue }).sorted()
+                    lines.append("Saved, but more than one monitor is named \(shared.joined(separator: ", ")).")
+                }
                 feedback.textColor = .systemOrange
-                feedback.stringValue =
-                    "Saved, but these may clash with other shortcuts:\n"
-                    + systemWarnings.values.sorted().joined(separator: "\n")
+                feedback.stringValue = lines.joined(separator: "\n")
             }
         } catch { fail(error.localizedDescription) }
     }
@@ -328,6 +343,11 @@ final class SettingsViewController: NSViewController {
         for (_, recorder) in fields.values { recorder.stopRecording() }
         displayIdentifier.dismissAll()
     }
+}
+
+extension SettingsViewController: NSTextFieldDelegate {
+    /// Re-checks names as they are typed, so a repeated name is flagged before saving.
+    func controlTextDidChange(_ obj: Notification) { evaluateConflicts() }
 }
 
 /// The per-monitor "what does the shortcut do" line: disconnect, or switch between the Mac's and another input.

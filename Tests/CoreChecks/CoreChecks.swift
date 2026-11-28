@@ -65,6 +65,75 @@ func check(_ condition: @autoclosure () -> Bool, _ message: String) {
             "more than nine monitors never produce duplicate shortcuts")
         UserDefaults(suiteName: seedSuite)?.removePersistentDomain(forName: seedSuite)
 
+        // Monitors arriving one at a time, in any order and at any position, each get the lowest free "Display N".
+        let spots = [0, 2000, 1000, -1000, 3000, 1500]
+        let orders = [[0, 1, 2, 3, 4, 5], [5, 4, 3, 2, 1, 0], [2, 0, 4, 1, 5, 3], [1, 3, 0, 5, 2, 4]]
+        for (run, order) in orders.enumerated() {
+            for onlyNew in [false, true] {
+                let nameSuite = "com.miketomkins.Blackout.tests.names.\(UUID().uuidString)"
+                let named = PreferencesStore(suiteName: nameSuite)
+                var seen: [MonitorRecord] = []
+                for spot in order {
+                    let m = MonitorRecord(uuid: "u\(spot)", alias: "", x: spots[spot], isBuiltIn: false)
+                    seen.append(m)
+                    named.seedDefaults(seen, online: onlyNew ? Set([m.uuid]) : Set(seen.map(\.uuid)))
+                    let names = seen.map { NameConflicts.normalized(named.alias(for: $0.uuid, fallback: "")) }
+                    check(
+                        Set(names) == Set((1...seen.count).map { "display \($0)" }),
+                        "one-at-a-time seeding never repeats a default name (order \(run), step \(seen.count))")
+                }
+                UserDefaults(suiteName: nameSuite)?.removePersistentDomain(forName: nameSuite)
+            }
+        }
+
+        let deskSuite = "com.miketomkins.Blackout.tests.desk.\(UUID().uuidString)"
+        let desk = PreferencesStore(suiteName: deskSuite)
+        let mac = MonitorRecord(uuid: "mac", alias: "", x: 0, isBuiltIn: true)
+        let stale = MonitorRecord(uuid: "stale", alias: "", x: 500, isBuiltIn: false, active: false)
+        let west = MonitorRecord(uuid: "west", alias: "", x: -1000, isBuiltIn: false)
+        let east = MonitorRecord(uuid: "east", alias: "", x: 1000, isBuiltIn: false)
+        desk.setAlias("Display 2", for: "stale")
+        desk.seedDefaults([mac, stale, east, west], online: ["mac", "east", "west"])
+        check(
+            desk.alias(for: "west", fallback: "") == "Left" && desk.alias(for: "east", fallback: "") == "Right"
+                && desk.alias(for: "stale", fallback: "") == "Display 2",
+            "two online monitors are Left and Right despite a stale remembered one")
+        check(
+            desk.shortcut(for: "west")?.key == "l" && desk.shortcut(for: "east")?.key == "r",
+            "the online pair gets the L and R shortcuts")
+        desk.setAlias("Display 1", for: "east")
+        desk.setAlias("Left", for: "stale")
+        let newcomer = MonitorRecord(uuid: "newcomer", alias: "", x: 200, isBuiltIn: false)
+        desk.seedDefaults([mac, stale, east, west, newcomer], online: ["mac", "east", "west", "newcomer"])
+        check(
+            desk.alias(for: "east", fallback: "") == "Display 1" && desk.alias(for: "stale", fallback: "") == "Left"
+                && desk.alias(for: "west", fallback: "") == "Left",
+            "names the user saved, even repeated ones, are never changed by seeding")
+        check(desk.alias(for: "newcomer", fallback: "") == "Display 2", "a new monitor skips names already in use")
+        UserDefaults(suiteName: deskSuite)?.removePersistentDomain(forName: deskSuite)
+
+        let takenSuite = "com.miketomkins.Blackout.tests.taken.\(UUID().uuidString)"
+        let taken = PreferencesStore(suiteName: takenSuite)
+        let old = MonitorRecord(uuid: "old", alias: "", x: 0, isBuiltIn: false, active: false)
+        taken.setAlias("LEFT", for: "old")
+        taken.seedDefaults([old, east, west], online: ["east", "west"])
+        let takenNames = [old, east, west].map { NameConflicts.normalized(taken.alias(for: $0.uuid, fallback: "")) }
+        check(
+            takenNames == ["left", "display 2", "display 1"],
+            "with Left already in use, the online pair gets unique Display names")
+        check(
+            taken.shortcut(for: "west")?.key != "l" && taken.shortcut(for: "east")?.key != "r",
+            "without a Left/Right pair, no L or R shortcut is seeded")
+        UserDefaults(suiteName: takenSuite)?.removePersistentDomain(forName: takenSuite)
+
+        let repeated = NameConflicts.find([
+            (id: "a", name: "Display 2"), (id: "b", name: " display 2 "), (id: "c", name: "Left"),
+            (id: "d", name: ""), (id: "e", name: "  "),
+        ])
+        check(
+            repeated.keys.sorted() == ["a", "b"],
+            "repeated names are flagged case-insensitively after trimming; empty names are not")
+
         check(
             ShortcutSpec.recorded(keyCode: 37, modifiers: [.control, .option])
                 == ShortcutSpec(modifiers: [.control, .option], key: "l"), "recorded key code maps to US physical key")

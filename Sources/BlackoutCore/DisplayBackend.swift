@@ -116,7 +116,7 @@ public final class DisplayBackend {
         for m in live { known[m.uuid] = m }
         var all = Array(known.values).sorted { $0.x == $1.x ? $0.uuid < $1.uuid : $0.x < $1.x }
         if remember {
-            store.seedDefaults(all)
+            store.seedDefaults(all, online: Set(live.map(\.uuid)))
             store.remember(all)
         }
         all = all.map { m in
