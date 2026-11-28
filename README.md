@@ -35,13 +35,15 @@ Open **Settings…** to rename monitors and change shortcuts, then **Save Change
 
 Not sure which row is which screen? Click **Identify** to outline that monitor in red with its name for a couple of seconds. It's available only for monitors that are currently on the desktop.
 
+Monitors Blackout remembers but that aren't connected are listed under **Not connected**, one line each with their name and shortcut. Their shortcuts still count, so a clash with one is flagged and blocks saving. **Forget** removes one, and **Forget All** removes them all after a single confirmation. A forgotten monitor comes back with default settings if it's connected again.
+
 Conflicts are flagged as you record. These are shown in red and block saving: a shortcut used by another monitor, the reserved Control–Option–0, or a standard app shortcut such as ⌘C (Copy), ⌘V or ⌘Z, because a global shortcut would replace it in every app. These are shown in orange and can still be saved: an enabled macOS keyboard shortcut (macOS may catch it first), or another Command-only combination such as ⌘1. A specific app's own custom shortcuts can't be detected.
 
 “Off” removes the display from macOS's active desktop, so windows can move to the remaining display. It does **not** cut electrical power to the panel.
 
 ### Switching inputs to another computer
 
-If your monitors are shared with another computer, a shortcut can **switch the monitor's input** instead of disconnecting it. In **Settings…**, set a monitor to **Shortcut switches input**, check the **Mac** input (detected automatically) and choose the **Other** computer's input from the monitor's own list, then **Save Changes**. The shortcut then sends that monitor to the other computer and back. Your Mac keeps the display, so windows and resolution don't change.
+If your monitors are shared with another computer, a shortcut can **switch the monitor's input** instead of disconnecting it. In **Settings…**, set a monitor to **Shortcut switches input**, which shows its **Mac** and **Other** inputs. Check the **Mac** input (detected automatically) and choose the **Other** computer's input from the monitor's own list, then **Save Changes**. The shortcut then sends that monitor to the other computer and back. Your Mac keeps the display, so windows and resolution don't change.
 
 **Reconnect All** (Control–Option–0) also brings every switched monitor back to the Mac, and so does quitting Blackout (except at logout or shutdown). This mode needs a monitor with DDC/CI turned on in its menu. It was tested on Dell U2723QE monitors over DisplayPort and USB-C on an Apple Silicon Mac. Some Mac HDMI ports don't pass DDC. Blackout won't switch a monitor it currently has disconnected: reconnect it first.
 

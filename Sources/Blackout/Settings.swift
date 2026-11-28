@@ -7,6 +7,11 @@ final class SettingsViewController: NSViewController {
     var fields: [String: (NSTextField, ShortcutRecorder)] = [:]
     var rows: [String: NSStackView] = [:]
     var inputControls: [String: InputControls] = [:]
+    /// Remembered monitors that aren't connected: shown read-only with Forget, but their saved names and shortcuts
+    /// still count in the conflict checks, because they would clash once plugged back in.
+    var notConnected: [ShortcutConflicts.Assignment] = []
+    var notConnectedGroup: NSStackView?
+    var forgetAllButton: NSButton?
     var systemWarnings: [String: String] = [:]
     var nameWarnings: [String: String] = [:]
     let displayIdentifier = DisplayIdentifier()
@@ -38,7 +43,7 @@ final class SettingsViewController: NSViewController {
         stack.addArrangedSubview(title)
         let help = NSTextField(
             wrappingLabelWithString:
-                "A shortcut either disconnects a monitor from macOS (windows move to the other screens; panel power stays on) or switches its input to your other computer over DDC (windows stay put). The last active display stays on. Use Forget to remove a monitor that's no longer connected."
+                "A shortcut disconnects a monitor from macOS, or switches its input to your other computer. The last active display stays on."
         )
         help.textColor = .secondaryLabelColor
         stack.addArrangedSubview(help)
@@ -46,68 +51,20 @@ final class SettingsViewController: NSViewController {
             if let d = delegate {
                 let online = (try? d.backend.onlineUUIDs()) ?? []
                 let disabled = d.store.disabledUUIDs
-                for monitor in try d.backend.enumerate(store: d.store) where !monitor.isBuiltIn {
-                    let row = NSStackView()
-                    row.orientation = .horizontal
-                    row.spacing = 12
-                    let name = NSTextField(string: monitor.alias)
-                    name.setAccessibilityIdentifier("monitor.name.\(monitor.uuid)")
-                    name.setAccessibilityLabel("\(monitor.alias) monitor name")
-                    name.widthAnchor.constraint(equalToConstant: 180).isActive = true
-                    name.delegate = self
-                    let shortcut = ShortcutRecorder(spec: d.store.shortcut(for: monitor.uuid))
-                    shortcut.setAccessibilityIdentifier("monitor.shortcut.\(monitor.uuid)")
-                    shortcut.setAccessibilityLabel("\(monitor.alias) shortcut")
-                    shortcut.widthAnchor.constraint(equalToConstant: 190).isActive = true
-                    shortcut.onChange = { [weak self] _ in self?.evaluateConflicts() }
-                    shortcut.onRecordingChange = { [weak d] recording in
-                        if recording { d?.hotkeys.suspend() } else { d?.hotkeys.resume() }
-                    }
-                    let status =
-                        disabled.contains(monitor.uuid)
-                        ? "Off (Blackout)"
-                        : monitor.active ? "Connected" : online.contains(monitor.uuid) ? "Inactive" : "Not connected"
-                    let state = NSTextField(labelWithString: status)
-                    state.textColor = .secondaryLabelColor
-                    state.widthAnchor.constraint(equalToConstant: 100).isActive = true
-                    row.addArrangedSubview(name)
-                    row.addArrangedSubview(shortcut)
-                    row.addArrangedSubview(state)
-                    if MonitorPolicy.canIdentify(monitor, disabled: disabled) {
-                        let identify = NSButton(title: "Identify", target: self, action: #selector(identifyMonitor(_:)))
-                        identify.bezelStyle = .rounded
-                        identify.identifier = NSUserInterfaceItemIdentifier(monitor.uuid)
-                        identify.setAccessibilityIdentifier("monitor.identify.\(monitor.uuid)")
-                        identify.setAccessibilityLabel("Identify \(monitor.alias)")
-                        identify.toolTip = "Outline this monitor in red for a moment."
-                        row.addArrangedSubview(identify)
-                    }
-                    if MonitorPolicy.canForget(uuid: monitor.uuid, online: online, disabled: disabled) {
-                        let forget = NSButton(title: "Forget", target: self, action: #selector(forgetMonitor(_:)))
-                        forget.bezelStyle = .rounded
-                        forget.identifier = NSUserInterfaceItemIdentifier(monitor.uuid)
-                        forget.setAccessibilityIdentifier("monitor.forget.\(monitor.uuid)")
-                        forget.setAccessibilityLabel("Forget \(monitor.alias)")
-                        forget.toolTip =
-                            "Remove this monitor's name and shortcut. It comes back with defaults if connected again."
-                        row.addArrangedSubview(forget)
-                    }
-                    let container = NSStackView(views: [row])
-                    container.orientation = .vertical
-                    container.alignment = .leading
-                    container.spacing = 6
-                    let controls = InputControls(
-                        uuid: monitor.uuid, target: self, action: #selector(inputControlsChanged(_:)))
-                    controls.load(
-                        setting: d.store.inputSwitch(for: monitor.uuid), inputs: d.store.knownInputs(for: monitor.uuid))
-                    if !monitor.active || disabled.contains(monitor.uuid) {
-                        controls.setUnavailable("Connect this monitor to change what its shortcut does.")
-                    }
-                    container.addArrangedSubview(controls.row)
-                    inputControls[monitor.uuid] = controls
+                let groups = try MonitorPolicy.settingsGroups(
+                    d.backend.enumerate(store: d.store), online: online, disabled: disabled)
+                for monitor in groups.editable {
+                    let container = editorRow(for: monitor, delegate: d, online: online, disabled: disabled)
                     stack.addArrangedSubview(container)
-                    fields[monitor.uuid] = (name, shortcut)
                     rows[monitor.uuid] = container
+                }
+                if groups.editable.isEmpty {
+                    let empty = NSTextField(labelWithString: "No monitors connected.")
+                    empty.textColor = .secondaryLabelColor
+                    stack.addArrangedSubview(empty)
+                }
+                if !groups.notConnected.isEmpty {
+                    stack.addArrangedSubview(notConnectedRows(for: groups.notConnected, store: d.store))
                 }
             }
         } catch { feedback.stringValue = error.localizedDescription }
@@ -139,11 +96,125 @@ final class SettingsViewController: NSViewController {
         loginStatus.setAccessibilityIdentifier("blackout.loginStatus")
         stack.addArrangedSubview(loginStatus)
         refreshLogin()
-        view.frame.size.height = Self.height(monitors: fields.count)
+        view.frame.size.height = Self.height(editable: fields.count, notConnected: notConnected.count)
         evaluateConflicts(showSummary: false)
         refreshInputs()
     }
-    static func height(monitors: Int) -> CGFloat { CGFloat(325 + monitors * 72) }
+    /// About 72 points per full editor (or the "No monitors connected." line), and 34 per one-line row
+    /// plus 34 for the "Not connected" header when that group is shown.
+    static func height(editable: Int, notConnected: Int) -> CGFloat {
+        let editors = max(editable, 1) * 72
+        let stale = notConnected == 0 ? 0 : 34 + notConnected * 34
+        return CGFloat(325 + editors + stale)
+    }
+
+    /// The two-line editor for a monitor Blackout can act on: name, shortcut, status and Identify, then what the
+    /// shortcut does. Registers the fields and input controls that saving and the conflict checks use.
+    func editorRow(for monitor: MonitorRecord, delegate d: AppDelegate, online: Set<String>, disabled: Set<String>)
+        -> NSStackView
+    {
+        let row = NSStackView()
+        row.orientation = .horizontal
+        row.spacing = 12
+        let name = NSTextField(string: monitor.alias)
+        name.setAccessibilityIdentifier("monitor.name.\(monitor.uuid)")
+        name.setAccessibilityLabel("\(monitor.alias) monitor name")
+        name.widthAnchor.constraint(equalToConstant: 180).isActive = true
+        name.delegate = self
+        let shortcut = ShortcutRecorder(spec: d.store.shortcut(for: monitor.uuid))
+        shortcut.setAccessibilityIdentifier("monitor.shortcut.\(monitor.uuid)")
+        shortcut.setAccessibilityLabel("\(monitor.alias) shortcut")
+        shortcut.widthAnchor.constraint(equalToConstant: 190).isActive = true
+        shortcut.onChange = { [weak self] _ in self?.evaluateConflicts() }
+        shortcut.onRecordingChange = { [weak d] recording in
+            if recording { d?.hotkeys.suspend() } else { d?.hotkeys.resume() }
+        }
+        let status =
+            disabled.contains(monitor.uuid)
+            ? "Off (Blackout)"
+            : monitor.active ? "Connected" : online.contains(monitor.uuid) ? "Inactive" : "Not connected"
+        let state = NSTextField(labelWithString: status)
+        state.textColor = .secondaryLabelColor
+        state.widthAnchor.constraint(equalToConstant: 100).isActive = true
+        row.addArrangedSubview(name)
+        row.addArrangedSubview(shortcut)
+        row.addArrangedSubview(state)
+        if MonitorPolicy.canIdentify(monitor, disabled: disabled) {
+            let identify = NSButton(title: "Identify", target: self, action: #selector(identifyMonitor(_:)))
+            identify.bezelStyle = .rounded
+            identify.identifier = NSUserInterfaceItemIdentifier(monitor.uuid)
+            identify.setAccessibilityIdentifier("monitor.identify.\(monitor.uuid)")
+            identify.setAccessibilityLabel("Identify \(monitor.alias)")
+            identify.toolTip = "Outline this monitor in red for a moment."
+            row.addArrangedSubview(identify)
+        }
+        let container = NSStackView(views: [row])
+        container.orientation = .vertical
+        container.alignment = .leading
+        container.spacing = 6
+        let controls = InputControls(uuid: monitor.uuid, target: self, action: #selector(inputControlsChanged(_:)))
+        controls.load(setting: d.store.inputSwitch(for: monitor.uuid), inputs: d.store.knownInputs(for: monitor.uuid))
+        if !monitor.active || disabled.contains(monitor.uuid) {
+            controls.setUnavailable(
+                "Connect this monitor to change what its shortcut does.", note: "Reconnect to change")
+        }
+        container.addArrangedSubview(controls.row)
+        inputControls[monitor.uuid] = controls
+        fields[monitor.uuid] = (name, shortcut)
+        return container
+    }
+
+    /// The "Not connected" group: a header with Forget All, then one read-only line per monitor with Forget.
+    /// Records the monitors in notConnected so the conflict checks still see their names and shortcuts.
+    func notConnectedRows(for monitors: [MonitorRecord], store: PreferencesStore) -> NSStackView {
+        let group = NSStackView()
+        group.orientation = .vertical
+        group.alignment = .leading
+        group.spacing = 8
+        let header = NSStackView()
+        header.orientation = .horizontal
+        header.spacing = 12
+        let heading = NSTextField(labelWithString: "Not connected")
+        heading.font = .boldSystemFont(ofSize: NSFont.smallSystemFontSize)
+        // As wide as the name and shortcut columns below, so Forget All sits above the Forget buttons.
+        heading.widthAnchor.constraint(equalToConstant: 382).isActive = true
+        header.addArrangedSubview(heading)
+        let forgetAll = NSButton(title: "Forget All", target: self, action: #selector(forgetAllMonitors(_:)))
+        forgetAll.bezelStyle = .rounded
+        forgetAll.setAccessibilityIdentifier("monitor.forgetAll")
+        forgetAll.setAccessibilityLabel("Forget all monitors that aren't connected")
+        forgetAll.toolTip = "Remove every monitor listed here that isn't connected."
+        forgetAll.isHidden = monitors.count < 2
+        header.addArrangedSubview(forgetAll)
+        group.addArrangedSubview(header)
+        for monitor in monitors {
+            let spec = store.shortcut(for: monitor.uuid)
+            let row = NSStackView()
+            row.orientation = .horizontal
+            row.spacing = 12
+            let name = NSTextField(labelWithString: monitor.alias)
+            name.lineBreakMode = .byTruncatingTail
+            name.widthAnchor.constraint(equalToConstant: 180).isActive = true
+            let shortcut = NSTextField(labelWithString: spec?.display ?? "No shortcut")
+            shortcut.textColor = .secondaryLabelColor
+            shortcut.widthAnchor.constraint(equalToConstant: 190).isActive = true
+            let forget = NSButton(title: "Forget", target: self, action: #selector(forgetMonitor(_:)))
+            forget.bezelStyle = .rounded
+            forget.identifier = NSUserInterfaceItemIdentifier(monitor.uuid)
+            forget.setAccessibilityIdentifier("monitor.forget.\(monitor.uuid)")
+            forget.setAccessibilityLabel("Forget \(monitor.alias)")
+            forget.toolTip = "Remove this monitor's name and shortcut. It comes back with defaults if connected again."
+            row.addArrangedSubview(name)
+            row.addArrangedSubview(shortcut)
+            row.addArrangedSubview(forget)
+            group.addArrangedSubview(row)
+            rows[monitor.uuid] = row
+            notConnected.append((id: monitor.uuid, name: monitor.alias, spec: spec))
+        }
+        notConnectedGroup = group
+        forgetAllButton = forgetAll
+        return group
+    }
 
     /// Reads each connected monitor's current input and input list over DDC in the background.
     func refreshInputs() {
@@ -177,9 +248,10 @@ final class SettingsViewController: NSViewController {
     func evaluateConflicts(showSummary: Bool = true) {
         guard let d = delegate else { return }
         let rows = fields.map { (id: $0.key, name: $0.value.0.stringValue, spec: $0.value.1.spec) }
-        let duplicates = ShortcutConflicts.find(rows)
+        let duplicates = ShortcutConflicts.find(rows, others: notConnected)
         systemWarnings = [:]
-        nameWarnings = NameConflicts.find(rows.map { (id: $0.id, name: $0.name) })
+        nameWarnings = NameConflicts.find(
+            rows.map { (id: $0.id, name: $0.name) }, others: notConnected.map { (id: $0.id, name: $0.name) })
         for (id, pair) in fields {
             pair.0.textColor = nameWarnings[id] == nil ? .controlTextColor : .systemOrange
             pair.0.toolTip = nameWarnings[id]
@@ -218,7 +290,7 @@ final class SettingsViewController: NSViewController {
             specs[uuid] = pair.1.spec
         }
         let conflicts = ShortcutConflicts.find(
-            fields.map { (id: $0.key, name: $0.value.0.stringValue, spec: $0.value.1.spec) })
+            fields.map { (id: $0.key, name: $0.value.0.stringValue, spec: $0.value.1.spec) }, others: notConnected)
         guard conflicts.isEmpty else {
             evaluateConflicts()
             return
@@ -284,7 +356,7 @@ final class SettingsViewController: NSViewController {
     }
     @objc func forgetMonitor(_ sender: NSButton) {
         guard let d = delegate, let uuid = sender.identifier?.rawValue, let window = view.window else { return }
-        let name = fields[uuid]?.0.stringValue ?? "this monitor"
+        let name = notConnected.first(where: { $0.id == uuid })?.name ?? "this monitor"
         let alert = NSAlert()
         alert.messageText = "Forget \(name)?"
         alert.informativeText =
@@ -295,20 +367,63 @@ final class SettingsViewController: NSViewController {
             guard response == .alertFirstButtonReturn, let self else { return }
             do {
                 try d.backend.forget(uuid: uuid, store: d.store)
-                self.fields[uuid] = nil
-                self.inputControls[uuid] = nil
-                self.rows.removeValue(forKey: uuid)?.removeFromSuperview()
-                window.setContentSize(
-                    NSSize(width: window.contentLayoutRect.width, height: Self.height(monitors: self.fields.count)))
-                if let monitors = try? d.backend.actionableMonitors(store: d.store) {
-                    d.updateShortcutError(d.configureHotkeys(monitors: monitors))
-                }
-                d.buildMenu()
-                self.evaluateConflicts(showSummary: false)
+                self.removeNotConnected(uuid)
+                self.finishForgetting(window: window)
                 self.feedback.textColor = .secondaryLabelColor
                 self.feedback.stringValue = "Forgot \(name)."
             } catch { self.fail(error.localizedDescription) }
         }
+    }
+    @objc func forgetAllMonitors(_ sender: NSButton) {
+        guard let d = delegate, let window = view.window, !notConnected.isEmpty else { return }
+        let targets = notConnected
+        let alert = NSAlert()
+        alert.messageText = "Forget \(targets.count) monitors that aren't connected?"
+        alert.informativeText =
+            "Their names and shortcuts will be removed. If one is connected again, Blackout adds it back with default settings."
+        alert.addButton(withTitle: "Forget All")
+        alert.addButton(withTitle: "Cancel")
+        alert.beginSheetModal(for: window) { [weak self] response in
+            guard response == .alertFirstButtonReturn, let self else { return }
+            var forgotten = 0
+            var errors: [String] = []
+            for target in targets {
+                do {
+                    try d.backend.forget(uuid: target.id, store: d.store)
+                    self.removeNotConnected(target.id)
+                    forgotten += 1
+                } catch { errors.append("\(target.name): \(error.localizedDescription)") }
+            }
+            self.finishForgetting(window: window)
+            if errors.isEmpty {
+                self.feedback.textColor = .secondaryLabelColor
+                self.feedback.stringValue = "Forgot \(forgotten) monitors."
+            } else {
+                self.fail(errors.joined(separator: "\n"))
+            }
+        }
+    }
+    /// Drops a forgotten monitor's row, and the "Not connected" group once it is empty.
+    func removeNotConnected(_ uuid: String) {
+        notConnected.removeAll { $0.id == uuid }
+        rows.removeValue(forKey: uuid)?.removeFromSuperview()
+        forgetAllButton?.isHidden = notConnected.count < 2
+        if notConnected.isEmpty {
+            notConnectedGroup?.removeFromSuperview()
+            notConnectedGroup = nil
+            forgetAllButton = nil
+        }
+    }
+    /// After Forget or Forget All: fits the window to what is left and refreshes shortcuts, menu and warnings.
+    func finishForgetting(window: NSWindow) {
+        guard let d = delegate else { return }
+        let height = Self.height(editable: fields.count, notConnected: notConnected.count)
+        window.setContentSize(NSSize(width: window.contentLayoutRect.width, height: height))
+        if let monitors = try? d.backend.actionableMonitors(store: d.store) {
+            d.updateShortcutError(d.configureHotkeys(monitors: monitors))
+        }
+        d.buildMenu()
+        evaluateConflicts(showSummary: false)
     }
     func fail(_ message: String) {
         feedback.textColor = .systemRed
@@ -357,6 +472,8 @@ final class InputControls {
     private let mac = NSPopUpButton()
     private let other = NSPopUpButton()
     private let note = NSTextField(labelWithString: "")
+    private let macLabel = NSTextField(labelWithString: "Mac")
+    private let otherLabel = NSTextField(labelWithString: "Other")
     private var inputs: [UInt8] = []
     private var saved: InputSwitchSetting?
     private var detectedMac: UInt8?
@@ -373,14 +490,14 @@ final class InputControls {
             popup.widthAnchor.constraint(equalToConstant: width).isActive = true
         }
         mode.setAccessibilityLabel("Shortcut action")
+        mode.toolTip =
+            "Disconnect: windows move to your other screens and the panel stays powered. Switch input: the monitor shows your other computer over DDC and windows stay put."
         mac.setAccessibilityLabel("Mac's input")
         other.setAccessibilityLabel("Other computer's input")
         mac.toolTip = "The input your Mac is connected to. Blackout detects it; change it if it's wrong."
         other.toolTip = "The input your other computer is connected to."
         note.font = .systemFont(ofSize: 11)
         note.textColor = .secondaryLabelColor
-        let macLabel = NSTextField(labelWithString: "Mac")
-        let otherLabel = NSTextField(labelWithString: "Other")
         for label in [macLabel, otherLabel] { label.textColor = .secondaryLabelColor }
         row.orientation = .horizontal
         row.spacing = 8
@@ -419,9 +536,10 @@ final class InputControls {
         if inputs.count < 2 { note.stringValue = "Checking monitor…" }
     }
 
-    func setUnavailable(_ reason: String) {
+    /// Dims the line. Without a note, says "DDC unavailable" unless a saved setting is shown.
+    func setUnavailable(_ reason: String, note text: String? = nil) {
         isEditable = false
-        note.stringValue = saved == nil ? "DDC unavailable" : ""
+        note.stringValue = text ?? (saved == nil ? "DDC unavailable" : "")
         row.toolTip = reason
         refreshEnabled()
     }
@@ -437,6 +555,9 @@ final class InputControls {
         let switching = isEditable && mode.indexOfSelectedItem == 1
         mac.isEnabled = switching
         other.isEnabled = switching
+        // The input popups only mean something when the shortcut switches input; the row's stack drops hidden views.
+        let showInputs = mode.indexOfSelectedItem == 1
+        for view in [macLabel, mac, otherLabel, other] { view.isHidden = !showInputs }
     }
 
     /// nil when the shortcut should disconnect.

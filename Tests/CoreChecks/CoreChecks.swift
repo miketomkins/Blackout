@@ -133,6 +133,12 @@ func check(_ condition: @autoclosure () -> Bool, _ message: String) {
         check(
             repeated.keys.sorted() == ["a", "b"],
             "repeated names are flagged case-insensitively after trimming; empty names are not")
+        let editedNames = NameConflicts.find(
+            [(id: "a", name: "Display 2"), (id: "b", name: "Left")],
+            others: [(id: "s", name: " display 2 "), (id: "t", name: "Desk"), (id: "u", name: "Desk")])
+        check(
+            editedNames.keys.sorted() == ["a"],
+            "a name a not-connected monitor holds is flagged on the edited row only; others never get a warning")
 
         check(
             ShortcutSpec.recorded(keyCode: 37, modifiers: [.control, .option])
@@ -152,6 +158,19 @@ func check(_ condition: @autoclosure () -> Bool, _ message: String) {
         check(
             conflicts["c"]?.contains("Reconnect All") == true && conflicts["d"] == nil && conflicts.count == 3,
             "reserved key flagged; cleared shortcut is not a conflict")
+        let held: [ShortcutConflicts.Assignment] = [
+            (id: "s", name: "Display 2", spec: l), (id: "t", name: "Desk", spec: .reconnectAll),
+            (id: "u", name: "Projector", spec: ShortcutSpec.parse("ctrl+alt+p")!),
+            (id: "v", name: "Old", spec: ShortcutSpec.parse("ctrl+alt+p")!),
+        ]
+        let againstHeld = ShortcutConflicts.find(
+            [(id: "a", name: "Left", spec: l), (id: "b", name: "Right", spec: nil)], others: held)
+        check(
+            againstHeld.keys.sorted() == ["a"] && againstHeld["a"]?.contains("Display 2") == true,
+            "a shortcut a not-connected monitor holds blocks the edited row and names that monitor")
+        check(
+            ShortcutConflicts.find([(id: "b", name: "Right", spec: nil)], others: held).isEmpty,
+            "clashes among not-connected monitors alone give no message")
 
         let copy = ShortcutSpec.parse("cmd+c")!
         let standard = ShortcutConflicts.find([
@@ -186,6 +205,18 @@ func check(_ condition: @autoclosure () -> Bool, _ message: String) {
                 && !MonitorPolicy.canIdentify(
                     MonitorRecord(uuid: "x", alias: "X", x: 0, isBuiltIn: false, active: false), disabled: []),
             "only active monitors Blackout has not turned off can be identified")
+        let unplugged = MonitorRecord(uuid: "stale", alias: "Display 2", x: -1000, isBuiltIn: false, active: false)
+        let parked = MonitorRecord(uuid: "parked", alias: "Desk", x: 100, isBuiltIn: false, active: false)
+        let lid = MonitorRecord(uuid: "lid", alias: "Built-in", x: -2000, isBuiltIn: true, active: false)
+        let groups = MonitorPolicy.settingsGroups(
+            [lid, left, unplugged, parked, right, other], online: ["left", "right"], disabled: ["parked"])
+        check(
+            groups.editable.map(\.uuid) == ["left", "parked", "right"]
+                && groups.notConnected.map(\.uuid) == ["stale", "other"],
+            "Settings edits online and Blackout-disconnected monitors in order; the rest are not connected")
+        check(
+            MonitorPolicy.settingsGroups([lid, left], online: ["left"], disabled: []).notConnected.isEmpty,
+            "a built-in display is in neither Settings group, and without stale records there is no second group")
 
         let mode = InputSwitchSetting(macInput: 0x0F, otherInput: 0x1B)
         check(
