@@ -175,6 +175,13 @@ func check(_ condition: @autoclosure () -> Bool, _ message: String) {
                 && !MonitorPolicy.canForget(uuid: "x", online: [], disabled: ["x"]),
             "only offline monitors Blackout did not disconnect can be forgotten")
         check(
+            MonitorPolicy.isActionable(uuid: "x", online: ["x"], disabled: [])
+                && MonitorPolicy.isActionable(uuid: "x", online: [], disabled: ["x"])
+                && MonitorPolicy.isActionable(uuid: "x", online: ["x"], disabled: ["x"])
+                && !MonitorPolicy.isActionable(uuid: "x", online: [], disabled: [])
+                && !MonitorPolicy.isActionable(uuid: "x", online: ["y"], disabled: ["z"]),
+            "the menu and shortcuts cover online monitors and ones Blackout disconnected, nothing else")
+        check(
             MonitorPolicy.canIdentify(right, disabled: []) && !MonitorPolicy.canIdentify(right, disabled: ["right"])
                 && !MonitorPolicy.canIdentify(
                     MonitorRecord(uuid: "x", alias: "X", x: 0, isBuiltIn: false, active: false), disabled: []),

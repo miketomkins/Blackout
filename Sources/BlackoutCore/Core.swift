@@ -27,10 +27,15 @@ public enum MonitorPolicy {
         // Actual OS state wins over a stale saved ownership flag.
         return active.filter { $0.active }.count > 1
     }
+    /// Blackout can act on a monitor right now only if macOS reports it online or Blackout itself disconnected it.
+    /// The menu and the global shortcuts cover only these; a remembered monitor that is unplugged is left out.
+    public static func isActionable(uuid: String, online: Set<String>, disabled: Set<String>) -> Bool {
+        online.contains(uuid) || disabled.contains(uuid)
+    }
     /// Only a monitor that is not online and that Blackout did not disconnect may be forgotten:
     /// an online one would be re-added at once, and a Blackout-disconnected one needs its saved address to come back.
     public static func canForget(uuid: String, online: Set<String>, disabled: Set<String>) -> Bool {
-        !online.contains(uuid) && !disabled.contains(uuid)
+        !isActionable(uuid: uuid, online: online, disabled: disabled)
     }
     /// Only a monitor that is part of the desktop has a screen to outline.
     public static func canIdentify(_ monitor: MonitorRecord, disabled: Set<String>) -> Bool {
