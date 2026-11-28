@@ -4,6 +4,8 @@ All notable changes to Blackout are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-11-28
+
 ### Changed
 - The menu now shows each monitor's state instead of what a click would do. Monitors are listed by name under a **Monitors** heading, with a checkmark when they're on, no mark when Blackout disconnected them, and a dash plus "On USB-C" (or whichever input) when a Switch input monitor is on the other computer. A click still toggles, and the action ("Disconnect Left", "Send Right to USB-C") is in the tooltip and accessibility help. The "Blackout" header row and the always-dimmed built-in display row are gone, the last active display's row is dimmed with a note saying why, and **Reconnect All** is dimmed when there's nothing to reconnect. Its shortcut still works. ([#45](https://github.com/miketomkins/Blackout/issues/45))
 - Settings is tidier. Monitors Blackout can act on come first with their full editor, and remembered monitors that aren't connected move to a **Not connected** group at the bottom, one line each with their name, shortcut and **Forget**, plus **Forget All** when there are two or more. Their shortcuts still count when checking for clashes. The **Mac** and **Other** input popups appear only when a monitor's shortcut switches input, a monitor Blackout disconnected says "Reconnect to change" instead of "DDC unavailable", and the intro text is shorter, with the detail in the mode popup's tooltip. ([#50](https://github.com/miketomkins/Blackout/issues/50))
@@ -64,7 +66,8 @@ All notable changes to Blackout are documented here. The format follows [Keep a 
 
 - Menu-bar disconnect/reconnect for external monitors, custom names and global shortcuts, Reconnect All, Launch at Login, and a command-line interface. See the README for known limitations.
 
-[Unreleased]: https://github.com/miketomkins/Blackout/compare/v1.3.1...HEAD
+[Unreleased]: https://github.com/miketomkins/Blackout/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/miketomkins/Blackout/compare/v1.3.1...v1.4.0
 [1.3.1]: https://github.com/miketomkins/Blackout/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/miketomkins/Blackout/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/miketomkins/Blackout/compare/v1.0.0-beta.1...v1.2.0
