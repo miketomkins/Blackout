@@ -174,7 +174,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func reconnectAll() {
         perform { [backend, store] in
             var errors: [String] = []
-            for monitor in try backend.enumerate(store: store) where !monitor.active && !monitor.isBuiltIn {
+            for monitor in try backend.monitorsToReconnect(store: store) {
                 do { try backend.setEnabled(uuid: monitor.uuid, enabled: true, store: store) } catch {
                     errors.append("\(monitor.alias): \(error.localizedDescription)")
                 }

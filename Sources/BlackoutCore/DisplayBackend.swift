@@ -101,6 +101,11 @@ public final class DisplayBackend {
         let disabled = store.disabledUUIDs
         return found.all.filter { MonitorPolicy.isActionable(uuid: $0.uuid, online: found.online, disabled: disabled) }
     }
+    /// The monitors Reconnect All and --connect-all try: actionable, not active and not built in. A remembered monitor
+    /// that is unplugged is left out, because reconnecting it can only fail after waiting for macOS to confirm.
+    public func monitorsToReconnect(store: PreferencesStore) throws -> [MonitorRecord] {
+        try actionableMonitors(store: store).filter { !$0.active && !$0.isBuiltIn }
+    }
     private typealias Inventory = (all: [MonitorRecord], online: Set<String>)
     /// One snapshot gives both the merged list and the set macOS reports online, so the two always agree.
     private func inventory(store: PreferencesStore, remember: Bool) throws -> Inventory {
