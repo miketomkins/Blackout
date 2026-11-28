@@ -104,40 +104,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     func buildMenu() {
         menu.removeAllItems()
-        menu.addItem(NSMenuItem(title: "Blackout", action: nil, keyEquivalent: ""))
-        menu.addItem(.separator())
+        menu.autoenablesItems = false
+        if #available(macOS 14.0, *) {
+            menu.addItem(NSMenuItem.sectionHeader(title: "Monitors"))
+        } else {
+            let header = NSMenuItem(title: "Monitors", action: nil, keyEquivalent: "")
+            header.isEnabled = false
+            menu.addItem(header)
+        }
+        // If the display state can't be read, leave Reconnect All available as before.
+        var canReconnectAll = true
         do {
             let monitors = try backend.actionableMonitors(store: store)
-            let activeCount = monitors.filter(\.active).count
             let switched = store.switchedUUIDs
-            for display in monitors {
-                let item = NSMenuItem(title: "", action: #selector(toggle(_:)), keyEquivalent: "")
-                if let setting = store.inputSwitch(for: display.uuid) {
-                    // Switch input mode: the display stays on the desktop, so the last-display guard doesn't apply.
-                    item.title =
-                        switched.contains(display.uuid)
-                        ? "Bring \(display.alias) back to \(DDC.inputName(setting.macInput))"
-                        : "Send \(display.alias) to \(DDC.inputName(setting.otherInput))"
-                    item.isEnabled = !busy && display.active
-                } else {
-                    item.title = "\(display.active ? "Disconnect" : "Connect") \(display.alias)"
-                    item.isEnabled = !busy && !display.isBuiltIn && (!display.active || activeCount > 1)
-                }
-                item.target = self
-                item.representedObject = display.uuid
-                if let shortcut = store.shortcut(for: display.uuid) {
-                    item.keyEquivalent = shortcut.key
-                    item.keyEquivalentModifierMask = shortcut.modifiers.eventFlags
-                }
-                menu.addItem(item)
-            }
-            if monitors.isEmpty { menu.addItem(NSMenuItem(title: "No monitors found", action: nil, keyEquivalent: "")) }
+            var inputSwitch: [String: InputSwitchSetting] = [:]
+            for display in monitors { inputSwitch[display.uuid] = store.inputSwitch(for: display.uuid) }
+            let rows = MonitorMenu.rows(monitors: monitors, switched: switched, inputSwitch: inputSwitch, busy: busy)
+            for row in rows { menu.addItem(monitorItem(row)) }
+            if rows.isEmpty { menu.addItem(NSMenuItem(title: "No monitors found", action: nil, keyEquivalent: "")) }
+            canReconnectAll = MonitorMenu.canReconnectAll(monitors: monitors, switched: switched)
         } catch { menu.addItem(NSMenuItem(title: "Display state unavailable", action: nil, keyEquivalent: "")) }
-        menu.autoenablesItems = false
         menu.addItem(.separator())
         let all = NSMenuItem(title: "Reconnect All", action: #selector(reconnectAll), keyEquivalent: "0")
         all.target = self
         all.keyEquivalentModifierMask = [.control, .option]
+        all.isEnabled = !busy && canReconnectAll
         menu.addItem(all)
         if shortcutError != nil {
             let warning = NSMenuItem(
@@ -159,6 +150,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let quit = NSMenuItem(title: "Quit Blackout", action: #selector(quit), keyEquivalent: "q")
         quit.target = self
         menu.addItem(quit)
+    }
+    /// One monitor's item: its name, a checkmark when on, a dash when on the other computer, and the action as help.
+    private func monitorItem(_ row: MonitorMenuRow) -> NSMenuItem {
+        let item = NSMenuItem(title: row.title, action: #selector(toggle(_:)), keyEquivalent: "")
+        switch row.state {
+        case .on: item.state = .on
+        case .off: item.state = .off
+        case .away: item.state = .mixed
+        }
+        if let detail = row.detail {
+            if #available(macOS 14.4, *) {
+                item.subtitle = detail
+            } else {
+                item.title = row.titleWithDetail
+            }
+        }
+        item.isEnabled = row.isEnabled
+        item.toolTip = row.help
+        if let help = row.help { item.setAccessibilityHelp(help) }
+        item.target = self
+        item.representedObject = row.uuid
+        if let shortcut = store.shortcut(for: row.uuid) {
+            item.keyEquivalent = shortcut.key
+            item.keyEquivalentModifierMask = shortcut.modifiers.eventFlags
+        }
+        return item
     }
     @objc func toggle(_ sender: NSMenuItem) { if let uuid = sender.representedObject as? String { toggleUUID(uuid) } }
     func toggleUUID(_ uuid: String) {
