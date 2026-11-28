@@ -184,6 +184,21 @@ func rejects(_ operation: () throws -> Void, _ message: String) {
         ])
         store.setAlias("Projector", for: "old")
         store.setShortcut(ShortcutSpec(modifiers: [.control, .option], key: "p"), for: "old")
+        try backend.setEnabled(uuid: "right", enabled: false, store: store)
+        let actionable = try backend.actionableMonitors(store: store)
+        check(
+            actionable.map(\.uuid) == ["left", "right"] && actionable.first { $0.uuid == "left" }?.active == true
+                && actionable.first { $0.uuid == "right" }?.active == false,
+            "menu list keeps the online monitor and the one Blackout disconnected")
+        check(!actionable.contains { $0.uuid == "old" }, "menu list leaves out a remembered monitor that is unplugged")
+        let everything = try backend.enumerate(store: store)
+        check(everything.contains { $0.uuid == "old" }, "Settings and the CLI still list the unplugged monitor")
+        try backend.setEnabled(uuid: "right", enabled: true, store: store)
+        hw.displays.append(
+            MonitorRecord(uuid: "old", alias: "Display", x: 9000, isBuiltIn: false, displayID: 9, active: false))
+        let pluggedIn = try backend.actionableMonitors(store: store)
+        check(pluggedIn.contains { $0.uuid == "old" }, "a remembered monitor plugged back in is listed again")
+        hw.displays = hw.initial
         try backend.forget(uuid: "old", store: store)
         check(
             !store.knownMonitors.contains { $0.uuid == "old" } && store.alias(for: "old", fallback: "none") == "none"

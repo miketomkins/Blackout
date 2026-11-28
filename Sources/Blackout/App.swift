@@ -19,6 +19,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let menu = NSMenu()
     var settingsWindow: NSWindow?
     var bindings: [UInt32: String] = [:]
+    /// External monitors the registered shortcuts were last built from, with or without a shortcut of their own.
+    var hotkeyUUIDs: Set<String> = []
     var lastHotkeyTime = Date.distantPast
     var refreshWork: DispatchWorkItem?
     var shortcutError: String?
@@ -47,7 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Monitors Blackout turned off before a logout or restart are back on now; drop their stale flags.
         operations.async { [backend, store] in try? backend.clearStaleDisabled(store: store) }
         do {
-            let monitors = try backend.enumerate(store: store)
+            let monitors = try backend.actionableMonitors(store: store)
             updateShortcutError(configureHotkeys(monitors: monitors))
         } catch { updateShortcutError([error.localizedDescription]) }
         buildMenu()
@@ -59,8 +61,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
             self.buildMenu()
-            if let monitors = try? self.backend.enumerate(store: self.store),
-                Set(monitors.filter { !$0.isBuiltIn }.map(\.uuid)) != Set(self.bindings.values)
+            // Plugging a remembered monitor back in, or unplugging one, changes this set and re-registers shortcuts.
+            if let monitors = try? self.backend.actionableMonitors(store: self.store),
+                Set(monitors.filter { !$0.isBuiltIn }.map(\.uuid)) != self.hotkeyUUIDs
             {
                 self.updateShortcutError(self.configureHotkeys(monitors: monitors))
             }
@@ -68,6 +71,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         refreshWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
     }
+    /// Registers shortcuts for the given monitors only. Pass backend.actionableMonitors, so a remembered monitor that
+    /// is unplugged does not hold a global key.
     @discardableResult func configureHotkeys(monitors: [MonitorRecord], overrides: [String: ShortcutSpec?] = [:])
         -> [String]
     {
@@ -88,7 +93,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             map[id] = m.uuid
         }
         let errors = hotkeys.register(specs)
-        if errors.isEmpty { bindings = map }
+        if errors.isEmpty {
+            bindings = map
+            hotkeyUUIDs = Set(monitors.filter { !$0.isBuiltIn }.map(\.uuid))
+        }
         return skipped + errors
     }
     func updateShortcutError(_ errors: [String]) {
@@ -99,7 +107,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(NSMenuItem(title: "Blackout", action: nil, keyEquivalent: ""))
         menu.addItem(.separator())
         do {
-            let monitors = try backend.enumerate(store: store)
+            let monitors = try backend.actionableMonitors(store: store)
             let activeCount = monitors.filter(\.active).count
             let switched = store.switchedUUIDs
             for display in monitors {
