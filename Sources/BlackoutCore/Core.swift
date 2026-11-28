@@ -175,6 +175,25 @@ public enum ShortcutConflicts {
     }
 }
 
+public enum NameConflicts {
+    /// The form two names are compared in: trimmed and case-insensitive.
+    public static func normalized(_ name: String) -> String {
+        name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+    /// Maps each id whose non-empty name another row also has to a warning. Non-blocking: duplicates may already
+    /// be saved, and refusing to save would stop every other edit until they are renamed or forgotten.
+    public static func find(_ rows: [(id: String, name: String)]) -> [String: String] {
+        var counts: [String: Int] = [:]
+        for row in rows { counts[normalized(row.name), default: 0] += 1 }
+        var result: [String: String] = [:]
+        for row in rows {
+            let key = normalized(row.name)
+            if !key.isEmpty && counts[key, default: 0] > 1 { result[row.id] = "Another monitor has the same name." }
+        }
+        return result
+    }
+}
+
 public final class PreferencesStore {
     public static let suite = "com.miketomkins.Blackout.preferences"
     private let defaults: UserDefaults
@@ -288,16 +307,38 @@ public final class PreferencesStore {
         setReturnInput(nil, for: uuid)
         save()
     }
-    public func seedDefaults(_ monitors: [MonitorRecord]) {
+    /// Names and shortcuts for monitors seen for the first time. A saved name or shortcut is never changed.
+    /// `online` lists the monitors connected now (nil: all of `monitors`); only those can become Left and Right.
+    public func seedDefaults(_ monitors: [MonitorRecord], online: Set<String>? = nil) {
         let externals = monitors.filter { !$0.isBuiltIn }.sorted { $0.x == $1.x ? $0.uuid < $1.uuid : $0.x < $1.x }
+        let onlineIDs = online ?? Set(monitors.map(\.uuid))
+        let saved = allAliases()
+        var names = Set(saved.values.map(NameConflicts.normalized))
+        // Left and Right only for exactly two connected monitors, both new, while neither name is taken.
+        let present = externals.filter { onlineIDs.contains($0.uuid) }
+        let fresh = present.count == 2 && present.allSatisfy { saved[$0.uuid] == nil }
+        var sides: [String: (name: String, key: String)] = [:]
+        if fresh && !names.contains("left") && !names.contains("right") {
+            sides[present[0].uuid] = (name: "Left", key: "l")
+            sides[present[1].uuid] = (name: "Right", key: "r")
+        }
         // Never hand out a key that is already taken: one duplicate would make the whole set unregistrable.
         var used = Set(externals.compactMap { shortcut(for: $0.uuid) }).union([.reconnectAll])
         for (index, m) in externals.enumerated() {
-            if allAliases()[m.uuid] == nil {
-                setAlias(externals.count == 2 ? (index == 0 ? "Left" : "Right") : "Display \(index+1)", for: m.uuid)
+            if saved[m.uuid] == nil {
+                var name = sides[m.uuid]?.name ?? ""
+                if name.isEmpty {
+                    // The lowest "Display N" no saved name uses, so two monitors never share a default name.
+                    var number = 1
+                    while names.contains(NameConflicts.normalized("Display \(number)")) { number += 1 }
+                    name = "Display \(number)"
+                }
+                setAlias(name, for: m.uuid)
+                names.insert(NameConflicts.normalized(name))
             }
             if !hasShortcutSetting(for: m.uuid) {
-                let preferred = externals.count == 2 ? [index == 0 ? "l" : "r"] : (index < 9 ? [String(index + 1)] : [])
+                let digit = index < 9 ? [String(index + 1)] : []
+                let preferred = sides[m.uuid].map { [$0.key] } ?? digit
                 let candidates = (preferred + (1...9).map(String.init)).map {
                     ShortcutSpec(modifiers: [.control, .option], key: $0)
                 }

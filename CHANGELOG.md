@@ -4,6 +4,9 @@ All notable changes to Blackout are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Fixed
+- Monitors no longer end up sharing a default name such as "Display 2". A newly seen monitor gets the lowest "Display N" no other monitor is named, and two connected monitors are still named Left and Right when an unplugged monitor is also remembered. Names you saved are never changed, and Settings now flags a name that another monitor already has, in orange, without blocking **Save Changes**. ([#44](https://github.com/miketomkins/Blackout/issues/44))
+
 ## [1.3.1] - 2026-11-12
 
 ### Fixed
