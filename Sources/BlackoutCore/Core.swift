@@ -41,6 +41,16 @@ public enum MonitorPolicy {
     public static func canIdentify(_ monitor: MonitorRecord, disabled: Set<String>) -> Bool {
         monitor.active && !disabled.contains(monitor.uuid)
     }
+    /// Settings' two groups of external monitors, each in the order given: the ones Blackout can act on, which get
+    /// the full editor, and the remembered ones that aren't connected, which get a one-line row with Forget.
+    public static func settingsGroups(_ monitors: [MonitorRecord], online: Set<String>, disabled: Set<String>)
+        -> (editable: [MonitorRecord], notConnected: [MonitorRecord])
+    {
+        let externals = monitors.filter { !$0.isBuiltIn }
+        let editable = externals.filter { isActionable(uuid: $0.uuid, online: online, disabled: disabled) }
+        let notConnected = externals.filter { !isActionable(uuid: $0.uuid, online: online, disabled: disabled) }
+        return (editable: editable, notConnected: notConnected)
+    }
 }
 
 /// A monitor in "Switch input" mode: its shortcut moves it between the Mac's input and the other computer's.
@@ -128,6 +138,8 @@ public struct ShortcutSpec: Codable, Equatable, Hashable {
 }
 
 public enum ShortcutConflicts {
+    /// One monitor's shortcut as the checks see it: an id, the name used in messages, and the shortcut if any.
+    public typealias Assignment = (id: String, name: String, spec: ShortcutSpec?)
     /// Standard menu shortcuts found in nearly every Mac app. A global hotkey fires before any app's menu,
     /// so claiming one of these would break it everywhere. Symbolic macOS hotkeys are checked separately.
     public static let standardAppShortcuts: [ShortcutSpec: String] = {
@@ -178,9 +190,17 @@ public enum ShortcutConflicts {
         }
         return result
     }
+    /// Checks the assignments being edited against each other and against `others`, monitors whose saved shortcut
+    /// stays as it is (in Settings, the ones that aren't connected). Only the edited ids get a message.
+    public static func find(_ assignments: [Assignment], others: [Assignment]) -> [String: String] {
+        let ids = Set(assignments.map { $0.id })
+        return find(assignments + others).filter { ids.contains($0.key) }
+    }
 }
 
 public enum NameConflicts {
+    /// One monitor's name as the check sees it.
+    public typealias Entry = (id: String, name: String)
     /// The form two names are compared in: trimmed and case-insensitive.
     public static func normalized(_ name: String) -> String {
         name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -196,6 +216,11 @@ public enum NameConflicts {
             if !key.isEmpty && counts[key, default: 0] > 1 { result[row.id] = "Another monitor has the same name." }
         }
         return result
+    }
+    /// Like find(_:), but `others` only count as names already taken: warnings are given for `rows` alone.
+    public static func find(_ rows: [Entry], others: [Entry]) -> [String: String] {
+        let ids = Set(rows.map { $0.id })
+        return find(rows + others).filter { ids.contains($0.key) }
     }
 }
 
