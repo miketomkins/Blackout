@@ -4,6 +4,9 @@ All notable changes to Blackout are documented here. The format follows [Keep a 
 
 ## [Unreleased]
 
+### Changed
+- The menu now shows each monitor's state instead of what a click would do. Monitors are listed by name under a **Monitors** heading, with a checkmark when they're on, no mark when Blackout disconnected them, and a dash plus "On USB-C" (or whichever input) when a Switch input monitor is on the other computer. A click still toggles, and the action ("Disconnect Left", "Send Right to USB-C") is in the tooltip and accessibility help. The "Blackout" header row and the always-dimmed built-in display row are gone, the last active display's row is dimmed with a note saying why, and **Reconnect All** is dimmed when there's nothing to reconnect. Its shortcut still works. ([#45](https://github.com/miketomkins/Blackout/issues/45))
+
 ### Fixed
 - The menu lists only monitors Blackout can act on right now: ones that are plugged in, and ones Blackout disconnected. A remembered monitor that isn't plugged in no longer shows up as a **Connect** item that can only fail, and its shortcut is released so the key reaches other apps again. Plugging it back in brings back its menu item and shortcut without restarting Blackout. Settings still lists it as "Not connected" with **Forget**. ([#43](https://github.com/miketomkins/Blackout/issues/43))
 - Reconnect All and `--connect-all` no longer try remembered monitors that aren't plugged in. Each of those attempts could only fail, so Reconnect All ended in an error alert and waited on them, even when every monitor that could come back did. Monitors Blackout disconnected are still reconnected, and switched monitors still return to the Mac. ([#46](https://github.com/miketomkins/Blackout/issues/46))

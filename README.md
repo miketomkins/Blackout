@@ -11,7 +11,7 @@ Blackout is built for desks where external monitors are shared between a Mac and
 
 ## Features
 
-- Disconnect/reconnect an individual monitor from the menu bar.
+- Disconnect/reconnect an individual monitor from the menu bar. The menu lists monitors by name with a checkmark when they're on and a dash when they're on the other computer; hover over one to see what a click does.
 - Rename monitors; names follow their stable display identities.
 - Record global shortcuts in Settings, with conflict warnings.
 - Identify a monitor from Settings: it's outlined in red with its name.

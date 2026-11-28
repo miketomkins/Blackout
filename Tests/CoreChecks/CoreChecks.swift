@@ -222,6 +222,7 @@ func check(_ condition: @autoclosure () -> Bool, _ message: String) {
         UserDefaults(suiteName: clearSuite)?.removePersistentDomain(forName: clearSuite)
         updateChecks()
         quitPolicyChecks()
+        menuRowChecks()
         print("Blackout core tests: PASS (\(checks) assertions)")
     }
 }
@@ -253,4 +254,74 @@ func quitPolicyChecks() {
     check(
         !QuitPolicy.isSystemQuit(quitEvent(core, AEEventID(kAEOpenApplication), reason: OSType(kAERestart))),
         "only the quit event counts, even if another event carries a reason")
+}
+
+func menuRowChecks() {
+    let left = MonitorRecord(uuid: "left", alias: "Left", x: 0, isBuiltIn: false)
+    let right = MonitorRecord(uuid: "right", alias: "Right", x: 3840, isBuiltIn: false)
+    let leftOff = MonitorRecord(uuid: "left", alias: "Left", x: 0, isBuiltIn: false, active: false)
+    let builtIn = MonitorRecord(uuid: "builtin", alias: "Built-in", x: -1512, isBuiltIn: true)
+    let builtInOff = MonitorRecord(uuid: "builtin", alias: "Built-in", x: -1512, isBuiltIn: true, active: false)
+    let mode = InputSwitchSetting(macInput: 0x0F, otherInput: 0x1B)
+    check(DDC.inputName(0x0F) == "DisplayPort" && DDC.inputName(0x1B) == "USB-C", "input names used below")
+
+    let both = MonitorMenu.rows(monitors: [left, right], switched: [], inputSwitch: [:], busy: false)
+    check(both.map(\.title) == ["Left", "Right"], "rows show each monitor's name only")
+    check(both.allSatisfy { $0.state == .on && $0.isEnabled }, "two active monitors are both checked and enabled")
+    check(
+        both.first?.help == "Disconnect Left" && both.first?.detail == nil,
+        "an active monitor's help says Disconnect, with no detail")
+
+    let oneOff = MonitorMenu.rows(monitors: [leftOff, right], switched: [], inputSwitch: [:], busy: false)
+    check(
+        oneOff.first?.state == .off && oneOff.first?.isEnabled == true && oneOff.first?.help == "Reconnect Left",
+        "a monitor Blackout disconnected is unchecked and offers Reconnect")
+    check(
+        oneOff.last?.state == .on && oneOff.last?.isEnabled == false
+            && oneOff.last?.help == "The last active display stays on.",
+        "the last active display stays listed but dimmed, and says why")
+    let alone = MonitorMenu.rows(monitors: [right], switched: [], inputSwitch: [:], busy: false)
+    check(
+        alone.count == 1 && alone.first?.isEnabled == false && alone.first?.help == MonitorMenu.lastActiveDisplayHelp,
+        "a single external display cannot be disconnected")
+
+    let withBuiltIn = MonitorMenu.rows(monitors: [builtIn, right], switched: [], inputSwitch: [:], busy: false)
+    check(
+        withBuiltIn.map(\.uuid) == ["right"] && withBuiltIn.first?.isEnabled == true
+            && withBuiltIn.first?.help == "Disconnect Right",
+        "the built-in display has no row but still counts, so the external can be disconnected")
+    check(
+        MonitorMenu.rows(monitors: [builtIn], switched: [], inputSwitch: [:], busy: false).isEmpty,
+        "a built-in display alone gives no rows")
+
+    let away = MonitorMenu.rows(monitors: [right], switched: ["right"], inputSwitch: ["right": mode], busy: false)
+    let expectedAway = MonitorMenuRow(
+        uuid: "right", title: "Right", state: .away, detail: "On USB-C", isEnabled: true,
+        help: "Bring Right back to DisplayPort")
+    check(away.last == expectedAway, "a switched monitor shows a dash, where it is, and Bring back as help")
+    check(
+        expectedAway.titleWithDetail == "Right (on USB-C)" && both.first?.titleWithDetail == "Left",
+        "before macOS 14.4 the detail goes in the title")
+    let onMac = MonitorMenu.rows(monitors: [right], switched: [], inputSwitch: ["right": mode], busy: false)
+    check(
+        onMac.first?.state == .on && onMac.first?.detail == nil && onMac.first?.isEnabled == true
+            && onMac.first?.help == "Send Right to USB-C",
+        "a Switch input monitor on the Mac is checked and enabled even as the last display")
+
+    let busy = MonitorMenu.rows(
+        monitors: [builtIn, leftOff, right], switched: ["right"], inputSwitch: ["right": mode], busy: true)
+    check(
+        busy.count == 2 && busy.allSatisfy { !$0.isEnabled && $0.help == nil },
+        "while a change is running every row is dimmed")
+    check(busy.last?.state == .away && busy.last?.detail == "On USB-C", "a dimmed row still shows its state")
+
+    check(
+        !MonitorMenu.canReconnectAll(monitors: [builtInOff, left, right], switched: []),
+        "Reconnect All has nothing to do when every external monitor is on")
+    check(
+        MonitorMenu.canReconnectAll(monitors: [builtIn, leftOff, right], switched: []),
+        "Reconnect All is available when a monitor is off")
+    check(
+        MonitorMenu.canReconnectAll(monitors: [left, right], switched: ["right"]),
+        "Reconnect All is available when a monitor is away")
 }
