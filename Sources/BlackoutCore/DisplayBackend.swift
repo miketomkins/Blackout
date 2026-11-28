@@ -90,7 +90,25 @@ public final class DisplayBackend {
         self.ddcSleep = ddcSleep
         self.lockPath = lockPath ?? (NSHomeDirectory() + "/Library/Application Support/Blackout/display.lock")
     }
+    /// Live displays merged with every remembered monitor, including ones that are not plugged in.
     public func enumerate(store: PreferencesStore, remember: Bool = true) throws -> [MonitorRecord] {
+        try inventory(store: store, remember: remember).all
+    }
+    /// Monitors Blackout can act on right now (MonitorPolicy.isActionable): online, or disconnected by Blackout.
+    /// The menu and the global shortcuts use this; Settings and the CLI use enumerate, which also lists unplugged ones.
+    public func actionableMonitors(store: PreferencesStore) throws -> [MonitorRecord] {
+        let found = try inventory(store: store, remember: true)
+        let disabled = store.disabledUUIDs
+        return found.all.filter { MonitorPolicy.isActionable(uuid: $0.uuid, online: found.online, disabled: disabled) }
+    }
+    /// The monitors Reconnect All and --connect-all try: actionable, not active and not built in. A remembered monitor
+    /// that is unplugged is left out, because reconnecting it can only fail after waiting for macOS to confirm.
+    public func monitorsToReconnect(store: PreferencesStore) throws -> [MonitorRecord] {
+        try actionableMonitors(store: store).filter { !$0.active && !$0.isBuiltIn }
+    }
+    private typealias Inventory = (all: [MonitorRecord], online: Set<String>)
+    /// One snapshot gives both the merged list and the set macOS reports online, so the two always agree.
+    private func inventory(store: PreferencesStore, remember: Bool) throws -> Inventory {
         store.reload()
         let live = try hardware.snapshot()
         var known = Dictionary(uniqueKeysWithValues: store.knownMonitors.map { ($0.uuid, $0) })
@@ -106,7 +124,7 @@ public final class DisplayBackend {
             value.alias = store.alias(for: m.uuid, fallback: m.alias)
             return value
         }
-        return all
+        return (all: all, online: Set(live.map(\.uuid)))
     }
     /// UUIDs macOS currently reports online, including asleep or inactive displays.
     public func onlineUUIDs() throws -> Set<String> { Set(try hardware.snapshot().map(\.uuid)) }

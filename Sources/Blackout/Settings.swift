@@ -235,7 +235,7 @@ final class SettingsViewController: NSViewController {
             inputSettings[uuid] = .some(setting)
         }
         do {
-            let monitors = try d.backend.enumerate(store: d.store)
+            let monitors = try d.backend.actionableMonitors(store: d.store)
             let errors = d.configureHotkeys(monitors: monitors, overrides: specs)
             guard errors.isEmpty else {
                 fail(errors.joined(separator: "\n"))
@@ -285,7 +285,7 @@ final class SettingsViewController: NSViewController {
                 self.rows.removeValue(forKey: uuid)?.removeFromSuperview()
                 window.setContentSize(
                     NSSize(width: window.contentLayoutRect.width, height: Self.height(monitors: self.fields.count)))
-                if let monitors = try? d.backend.enumerate(store: d.store) {
+                if let monitors = try? d.backend.actionableMonitors(store: d.store) {
                     d.updateShortcutError(d.configureHotkeys(monitors: monitors))
                 }
                 d.buildMenu()

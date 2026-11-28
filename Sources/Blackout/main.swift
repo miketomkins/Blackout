@@ -65,9 +65,9 @@ do {
         exit(0)
     }
     if args == ["--connect-all"] {
-        // Like the menu's Reconnect All: try every monitor, then report all failures together.
+        // Like the menu's Reconnect All: try every monitor that can be reconnected, then report all failures together.
         var failures: [String] = []
-        for monitor in try backend.enumerate(store: store) where !monitor.active && !monitor.isBuiltIn {
+        for monitor in try backend.monitorsToReconnect(store: store) {
             do { try backend.setEnabled(uuid: monitor.uuid, enabled: true, store: store) } catch {
                 failures.append("\(monitor.alias): \(error.localizedDescription)")
             }
